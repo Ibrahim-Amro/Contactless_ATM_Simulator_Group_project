@@ -12,7 +12,6 @@ A Java-based ATM simulator that uses an Android phone as an NFC reader. When a c
 
 ![NFC card authentication](screenshots/nfc-authentication.png)
 
-> Add your two images to a `screenshots` folder in this repository using the filenames shown above, or replace these paths with your actual screenshot filenames.
 
 ## How it works
 
