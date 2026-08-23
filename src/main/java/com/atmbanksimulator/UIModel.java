@@ -1,639 +1,585 @@
 package com.atmbanksimulator;
 
+import javafx.application.Platform;
 import java.util.List;
 
 public class UIModel {
     View view;
-    private Bank bank;
+    private final Bank bank;
 
-    private final String STATE_ACCOUNT_NO    = "account_no";
-    private final String STATE_PASSWORD      = "password";
-    private final String STATE_LOGGED_IN     = "logged_in";
-    private final String STATE_CHANGE_PW_OLD = "change_pw_old";
-    private final String STATE_CHANGE_PW_NEW = "change_pw_new";
-    private final String STATE_NEW_ACC_NO    = "new_acc_no";
-    private final String STATE_NEW_ACC_PW    = "new_acc_pw";
-    private final String STATE_NEW_ACC_TYPE  = "new_acc_type";
+    // States
+    private final String STATE_WELCOME        = "welcome";
+    private final String STATE_ACCOUNT_NO     = "account_no";
+    private final String STATE_PASSWORD       = "password";
+    private final String STATE_LOGGED_IN      = "logged_in";
+    private final String STATE_DEPOSIT_AMT    = "deposit_amt";
+    private final String STATE_WITHDRAW_AMT   = "withdraw_amt";
+    private final String STATE_WITHDRAW_QUICK = "withdraw_quick";
+    private final String STATE_CHANGE_PW_OLD  = "change_pw_old";
+    private final String STATE_CHANGE_PW_NEW  = "change_pw_new";
+    private final String STATE_NEW_ACC_NO     = "new_acc_no";
+    private final String STATE_NEW_ACC_PW     = "new_acc_pw";
+    private final String STATE_NEW_ACC_TYPE   = "new_acc_type";
+    private final String STATE_TRANSFER_ACC   = "transfer_acc";
+    private final String STATE_TRANSFER_AMT   = "transfer_amt";
 
-    // New States for Transfer
-    private final String STATE_TRANSFER_ACC  = "transfer_acc";
-    private final String STATE_TRANSFER_AMT  = "transfer_amt";
-
-    private String state        = STATE_ACCOUNT_NO;
-    private String accNumber    = "";
-    private String accPasswd    = "";
+    private String state = STATE_WELCOME;
+    private String accNumber = "";
+    private String accPasswd = "";
     private String newAccNumber = "";
     private String newAccPasswd = "";
-
-    // Variable to hold destination for transfer
     private String transferDestAcc = "";
 
-    private String message;
-    private String numberPadInput;
-    private String result;
+    private String message = "";
+    private String numberPadInput = "";
+    private String result = "";
 
     public UIModel(Bank bank) {
         this.bank = bank;
     }
 
-    // -----------------------------------------------------------------------
-    // Main menu helper
-    // -----------------------------------------------------------------------
-    private String mainMenu() {
-        return "========================\n" +
-                "  MAIN MENU\n"             +
-                "========================\n" +
-                "  Dep = Deposit\n"         +
-                "  W/D = Withdraw\n"        +
-                "  Tra = Transfer\n"        +
-                "  Bal = Check Balance\n"   +
-                "  Smt = Mini Statement\n"  +
-                "  ChP = Change Password\n" +
-                "  New = Create Account\n"  +
-                "  Fin = Logout\n"          +
-                "========================";
-    }
-
     public void initialise() {
+        // The View now owns the splash/welcome screen.
+    }
+
+    // =====================================================================
+    // LOGIN
+    // =====================================================================
+    public void startManualLoginFlow() {
+        resetTypedInput();
+        accNumber = "";
+        accPasswd = "";
         setState(STATE_ACCOUNT_NO);
-        numberPadInput = "";
-        message = "Welcome to Brighton ATM";
-        result  = "========================\n"       +
-                "  Please enter your\n"            +
-                "  account number\n"               +
-                "  then press \"Ent\"\n"           +
-                "========================\n"       +
-                "  New user? Press \"New\"\n"      +
-                "  to create an account\n"         +
-                "========================\n"       +
-                "  Press ? FAQ for help";
-        update();
+        message = "Enter your account number";
+        result = "Use the keypad below, then press Ent / Continue.";
+        view.showManualLoginAccNumber();
+        view.update(message, "", result);
     }
 
-    private void reset(String msg) {
-        setState(STATE_ACCOUNT_NO);
-        numberPadInput = "";
-        message = msg;
-        if (msg.equals("Thank you for using the Bank ATM")) {
-            result = "========================\n"  +
-                    "  Goodbye!\n"               +
-                    "  Have a great day.\n"      +
-                    "========================\n"  +
-                    "  Enter account number\n"   +
-                    "  to start a new session\n" +
-                    "  then press \"Ent\"";
-        } else {
-            result = "========================\n"  +
-                    "  Enter your account\n"     +
-                    "  number using keypad\n"    +
-                    "  then press \"Ent\"\n"     +
-                    "========================\n"  +
-                    "  New user? Press \"New\"\n" +
-                    "  Press ? FAQ for help";
-        }
+    public void processNFCLogin(String uid) {
+        Platform.runLater(() -> {
+            System.out.println("[UIModel] NFC login — UID: " + uid);
+            if (bank.loginByUID(uid)) {
+                SoundPlayer.playSuccess();
+                String type = bank.getAccountType();
+                view.showWelcomeGreeting(type, () -> {
+                    setState(STATE_LOGGED_IN);
+                    resetTypedInput();
+                    message = "Welcome";
+                    result = "Please select an option";
+                    view.showATMPanel();
+                    view.update(message, "", result);
+                });
+            } else {
+                SoundPlayer.playError();
+                setState(STATE_WELCOME);
+                view.showResultPage(
+                        "Card Not Recognised",
+                        "This NFC card is not linked to an account.",
+                        "Please try again, use Manual Login, or contact the bank to register your card."
+                );
+            }
+        });
     }
 
-    private void setState(String newState) {
-        if (!state.equals(newState)) {
-            System.out.println("UIModel::setState: " + state + " -> " + newState);
-            state = newState;
-        }
-    }
-
-    private void successSound() {
-        SoundPlayer.playSuccess();
-    }
-
-    private void errorSound() {
-        SoundPlayer.playError();
-    }
-
-    public void processNumber(String numberOnButton) {
-        numberPadInput += numberOnButton;
-        message = "Beep! " + numberOnButton + " received";
-        update();
+    // =====================================================================
+    // NUMBER PAD
+    // =====================================================================
+    public void processNumber(String n) {
+        if (state.equals(STATE_LOGGED_IN) || state.equals(STATE_WELCOME)) return;
+        if (numberPadInput.length() >= 14) return;
+        numberPadInput += n;
+        view.update(message, displayInput(), result);
     }
 
     public void processClear() {
-        if (!numberPadInput.isEmpty()) {
-            numberPadInput = "";
-            message = "Input Cleared";
-            update();
-        }
+        numberPadInput = "";
+        view.update(message, "", result);
     }
 
     public void processEnter() {
         switch (state) {
-            case STATE_ACCOUNT_NO:
-                if (numberPadInput.equals("")) {
-                    message = "Invalid Account Number";
-                    errorSound();
-                    reset(message);
-                } else {
-                    accNumber = numberPadInput;
-                    numberPadInput = "";
-                    setState(STATE_PASSWORD);
-                    message = "Account Number Accepted";
-                    successSound();
-                    result  = "========================\n" +
-                            "  Now enter your\n"        +
-                            "  password using keypad\n" +
-                            "  then press \"Ent\"\n"    +
-                            "========================\n" +
-                            "  Press ? FAQ for help";
-                }
-                break;
-
-            case STATE_PASSWORD:
-                accPasswd = numberPadInput;
-                numberPadInput = "";
-                if (bank.login(accNumber, accPasswd)) {
-                    setState(STATE_LOGGED_IN);
-                    message = "Logged In Successfully";
-                    successSound();
-                    result  = mainMenu();
-                } else {
-                    if (bank.isLocked(accNumber)) {
-                        message = "ACCOUNT LOCKED";
-                        errorSound();
-                        result = "========================\n" +
-                                "  TOO MANY ATTEMPTS!\n"    +
-                                "  This account is locked\n" +
-                                "  until the app restarts.\n" +
-                                "========================\n" +
-                                "  Please contact staff.";
-                        setState(STATE_ACCOUNT_NO);
-                    } else {
-                        message = "Login Failed: Incorrect PIN";
-                        errorSound();
-                        reset(message);
-                    }
-                }
-                break;
-
-            case STATE_TRANSFER_ACC:
-                if (numberPadInput.isEmpty()) {
-                    message = "Enter Target Account";
-                    errorSound();
-                } else {
-                    transferDestAcc = numberPadInput;
-                    numberPadInput = "";
-                    setState(STATE_TRANSFER_AMT);
-                    message = "Transfer to: " + transferDestAcc;
-                    successSound();
-                    result = "========================\n" +
-                            "  Transfer to: " + transferDestAcc + "\n" +
-                            "  Enter AMOUNT to send\n" +
-                            "  then press \"Ent\"\n" +
-                            "========================";
-                }
-                break;
-
-            case STATE_TRANSFER_AMT:
-                int tAmount = parseValidAmount(numberPadInput);
-                numberPadInput = "";
-                if (bank.transfer(transferDestAcc, tAmount)) {
-                    setState(STATE_LOGGED_IN);
-                    message = "Transfer Successful";
-                    successSound();
-                    result = "========================\n" +
-                            "  Sent: £" + tAmount + "\n" +
-                            "  To: " + transferDestAcc + "\n" +
-                            "  New Balance: £" + bank.getBalance() + "\n" +
-                            "========================\n" +
-                            "  Bal / Dep / W/D / Fin";
-                } else {
-                    setState(STATE_LOGGED_IN);
-                    message = "Transfer Failed";
-                    errorSound();
-                    result = "========================\n" +
-                            "  TRANSACTION FAILED\n"   +
-                            "  - Check recipient ID\n" +
-                            "  - Check your balance\n" +
-                            "========================\n" +
-                            mainMenu();
-                }
-                break;
-
-            case STATE_CHANGE_PW_OLD:
-                if (numberPadInput.equals("") || !numberPadInput.equals(bank.getLoggedInPassword())) {
-                    numberPadInput = "";
-                    message = "Incorrect Old Password";
-                    errorSound();
-                    setState(STATE_LOGGED_IN);
-                    result  = mainMenu();
-                } else {
-                    numberPadInput = "";
-                    setState(STATE_CHANGE_PW_NEW);
-                    message = "Old Password Verified";
-                    successSound();
-                    result  = "========================\n"     +
-                            "  Enter NEW password\n"         +
-                            "  (min 6 chars,\n"             +
-                            "  letters + digits)\n"         +
-                            "  then press \"Ent\"\n"        +
-                            "========================";
-                }
-                break;
-
-            case STATE_CHANGE_PW_NEW:
-                String newPw = numberPadInput;
-                numberPadInput = "";
-                if (bank.changePassword(newPw)) {
-                    setState(STATE_LOGGED_IN);
-                    message = "Password Changed Successfully";
-                    successSound();
-                    result  = mainMenu();
-                } else {
-                    message = "Invalid Password";
-                    errorSound();
-                    result  = "========================\n"  +
-                            "  Enter NEW password\n"     +
-                            "  again\n"                  +
-                            "  (min 6 chars,\n"          +
-                            "  letters + digits)\n"      +
-                            "  then press \"Ent\"\n"     +
-                            "========================";
-                }
-                break;
-
-            case STATE_NEW_ACC_NO:
-                if (numberPadInput.equals("") || numberPadInput.length() < 4) {
-                    message = "Account Number Too Short";
-                    errorSound();
-                    result  = "========================\n" +
-                            "  Re-enter account\n"      +
-                            "  number (min 4 digits)\n" +
-                            "  then press \"Ent\"\n"    +
-                            "========================";
-                } else {
-                    newAccNumber = numberPadInput;
-                    numberPadInput = "";
-                    setState(STATE_NEW_ACC_PW);
-                    message = "Account Number Accepted";
-                    successSound();
-                    result  = "========================\n"  +
-                            "  Enter a password\n"       +
-                            "  (min 6 chars,\n"          +
-                            "  letters + digits)\n"      +
-                            "  then press \"Ent\"\n"     +
-                            "========================";
-                }
-                break;
-
-            case STATE_NEW_ACC_PW:
-                if (numberPadInput.length() < 6) {
-                    message = "Password Too Short (min 6)";
-                    errorSound();
-                    result  = "========================\n"  +
-                            "  Re-enter password\n"      +
-                            "  (min 6 chars,\n"          +
-                            "  letters + digits)\n"      +
-                            "  then press \"Ent\"\n"     +
-                            "========================";
-                } else {
-                    newAccPasswd = numberPadInput;
-                    numberPadInput = "";
-                    setState(STATE_NEW_ACC_TYPE);
-                    message = "Password Accepted";
-                    successSound();
-                    result  = "========================\n" +
-                            "  Choose account type:\n"  +
-                            "  1 = Student\n"           +
-                            "  2 = Prime\n"             +
-                            "  3 = Saving\n"            +
-                            "  4 = Standard\n"          +
-                            "  then press \"Ent\"\n"    +
-                            "========================";
-                }
-                break;
-
-            case STATE_NEW_ACC_TYPE:
-                String typeChoice = numberPadInput;
-                numberPadInput = "";
-                String accType;
-                switch (typeChoice) {
-                    case "1": accType = "student"; break;
-                    case "2": accType = "prime";   break;
-                    case "3": accType = "saving";  break;
-                    default:  accType = "standard";
-                }
-                if (bank.addBankAccount(newAccNumber, newAccPasswd, 0, accType)) {
-                    newAccNumber = "";
-                    newAccPasswd = "";
-                    successSound();
-                    reset("Account Created Successfully");
-                } else {
-                    newAccNumber = "";
-                    newAccPasswd = "";
-                    errorSound();
-                    reset("Account Already Exists or Creation Failed");
-                }
-                break;
-
-            default:
-                break;
+            case STATE_ACCOUNT_NO -> confirmLoginAccountNumber();
+            case STATE_PASSWORD -> confirmLoginPassword();
+            case STATE_DEPOSIT_AMT -> confirmDeposit();
+            case STATE_WITHDRAW_AMT -> confirmWithdraw();
+            case STATE_TRANSFER_ACC -> confirmTransferDestination();
+            case STATE_TRANSFER_AMT -> confirmTransferAmount();
+            case STATE_CHANGE_PW_OLD -> confirmOldPin();
+            case STATE_CHANGE_PW_NEW -> confirmNewPin();
+            case STATE_NEW_ACC_NO -> confirmNewAccountNumber();
+            case STATE_NEW_ACC_PW -> confirmNewAccountPin();
+            case STATE_NEW_ACC_TYPE -> confirmNewAccountType();
+            default -> { /* no action */ }
         }
-        update();
     }
 
-    public void processTransfer() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            numberPadInput = "";
-            transferDestAcc = "";
-            setState(STATE_TRANSFER_ACC);
-            message = "Transfer Funds";
-            result  = "========================\n" +
-                    "  Enter DESTINATION\n"      +
-                    "  account number\n"         +
-                    "  then press \"Ent\"\n"     +
-                    "========================\n" +
-                    "  Press CLR to cancel";
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
+    private void confirmLoginAccountNumber() {
+        if (numberPadInput.isEmpty()) {
+            showInputError("Please enter your account number.");
+            return;
         }
-        update();
+        accNumber = numberPadInput;
+        numberPadInput = "";
+        setState(STATE_PASSWORD);
+        message = "Enter your PIN / password";
+        result = "For your security, the input is hidden while you type.";
+        view.showManualLoginPassword();
+        view.update(message, "", result);
+    }
+
+    private void confirmLoginPassword() {
+        if (numberPadInput.isEmpty()) {
+            showInputError("Please enter your PIN / password.");
+            return;
+        }
+        accPasswd = numberPadInput;
+        numberPadInput = "";
+        if (bank.login(accNumber, accPasswd)) {
+            SoundPlayer.playSuccess();
+            String type = bank.getAccountType();
+            view.showWelcomeGreeting(type, () -> {
+                setState(STATE_LOGGED_IN);
+                message = "Welcome";
+                result = "Please select an option";
+                view.showATMPanel();
+                view.update(message, "", result);
+            });
+        } else if (bank.isLocked(accNumber)) {
+            SoundPlayer.playError();
+            setState(STATE_WELCOME);
+            view.showResultPage(
+                    "Account Locked",
+                    "Too many incorrect attempts.",
+                    "This account has been locked. Please contact staff for help."
+            );
+        } else {
+            SoundPlayer.playError();
+            setState(STATE_PASSWORD);
+            message = "Login failed — incorrect details";
+            result = "Check the account number and PIN/password, then try again.";
+            view.update(message, "", result);
+        }
+    }
+
+    // =====================================================================
+    // MAIN ACTIONS
+    // =====================================================================
+    public void processDeposit() {
+        if (!requireLogin()) return;
+        startTransaction(
+                STATE_DEPOSIT_AMT,
+                "Deposit",
+                "Enter the amount you want to deposit",
+                "Use the keypad below, then press Ent / Continue.",
+                "Amount (£)"
+        );
+    }
+
+    public void processWithdraw() {
+        if (!requireLogin()) return;
+        resetTypedInput();
+        setState(STATE_WITHDRAW_QUICK);
+        view.showWithdrawQuickOptions();
+    }
+
+    private void confirmDeposit() {
+        int amount = parseAmount(numberPadInput);
+        if (amount <= 0) {
+            showInputError("Enter a valid deposit amount greater than £0.");
+            return;
+        }
+        numberPadInput = "";
+        if (bank.deposit(amount)) {
+            SoundPlayer.playSuccess();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Deposit Successful",
+                    "Your cash has been added to the account.",
+                    "Deposited: £" + amount + "\nNew balance: £" + bank.getBalance()
+            );
+        } else {
+            SoundPlayer.playError();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Deposit Failed",
+                    "We could not complete the deposit.",
+                    "Please check the amount and try again."
+            );
+        }
+    }
+
+    private void confirmWithdraw() {
+        int amount = parseAmount(numberPadInput);
+        if (amount <= 0) {
+            showInputError("Enter a valid withdrawal amount greater than £0.");
+            return;
+        }
+        numberPadInput = "";
+        if (bank.withdraw(amount)) {
+            SoundPlayer.playSuccess();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Withdrawal Successful",
+                    "Please collect your cash.",
+                    "Withdrawn: £" + amount + "\nNew balance: £" + bank.getBalance() +
+                            (bank.isLowBalance() ? "\n\nLow balance warning: your balance is below £50." : "")
+            );
+        } else {
+            SoundPlayer.playError();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Withdrawal Failed",
+                    "There are insufficient funds or the amount is invalid.",
+                    "Current balance: £" + bank.getBalance() + "\nPlease go back and try a smaller amount."
+            );
+        }
     }
 
     public void processBalance() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            numberPadInput = "";
-            message = "Balance Available";
-            successSound();
-            String lowWarn = bank.isLowBalance() ? "\n  !! LOW BALANCE !!\n  Consider depositing funds." : "";
-            result = "========================\n"           +
-                    "  Your balance is:\n"                +
-                    "  \u00A3" + bank.getBalance() + "\n" +
-                    "========================\n"           +
-                    "  Dep / W/D / ChP / Fin"             +
-                    lowWarn;
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
-        }
-        update();
+        if (!requireLogin()) return;
+        cancelFlowToLoggedIn();
+        SoundPlayer.playSuccess();
+        view.showResultPage(
+                "Balance",
+                "Your available balance is shown below.",
+                "Available balance: £" + bank.getBalance() +
+                        (bank.isLowBalance() ? "\n\nLow balance warning: your balance is below £50." : "")
+        );
     }
 
     public void processMiniStatement() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            numberPadInput = "";
-            List<String> txns = bank.getMiniStatement();
-            StringBuilder sb = new StringBuilder();
-            sb.append("========================\n");
-            sb.append("  MINI STATEMENT\n");
-            sb.append("  Last 5 transactions\n");
-            sb.append("========================\n");
-            if (txns.isEmpty()) {
-                sb.append("  No transactions yet.\n");
-            } else {
-                for (int i = 0; i < txns.size(); i++) {
-                    sb.append("  ").append(i + 1).append(". ")
-                            .append(txns.get(i)).append("\n");
-                }
-            }
-            sb.append("========================");
-            if (bank.isLowBalance()) {
-                sb.append("\n  !! LOW BALANCE !!\n");
-                sb.append("  Balance under \u00A350");
-            }
-            message = "Mini Statement";
-            successSound();
-            result = sb.toString();
+        if (!requireLogin()) return;
+        cancelFlowToLoggedIn();
+        List<String> txns = bank.getMiniStatement();
+        StringBuilder sb = new StringBuilder();
+        if (txns.isEmpty()) {
+            sb.append("No transactions yet.");
         } else {
-            errorSound();
-            reset("You Are Not Logged In");
+            for (int i = 0; i < txns.size(); i++) {
+                sb.append(i + 1).append(". ").append(txns.get(i)).append("\n");
+            }
         }
-        update();
+        SoundPlayer.playSuccess();
+        view.showResultPage("Statement", "Last 5 transactions", sb.toString().trim());
     }
 
-    // -----------------------------------------------------------------------
-    // Quick Withdraw - UPDATED with String response codes
-    // -----------------------------------------------------------------------
-    public void processQuickWithdraw(int amount) {
-        if (state.equals(STATE_LOGGED_IN)) {
-            String status = bank.withdraw(amount);
-
-            if (status.equals("SUCCESS")) {
-                message = "Withdrawal Successful";
-                successSound();
-                String lowWarn = bank.isLowBalance() ? "\n  !! LOW BALANCE !!" : "";
-                result = "========================\n"                   +
-                        "  Quick Withdraw: £" + amount + "\n"         +
-                        "  New balance: £" + bank.getBalance() + "\n" +
-                        "========================\n"                   +
-                        "  Dep / W/D / Bal / Fin"                     +
-                        lowWarn;
-            } else {
-                handleWithdrawalFailure(status);
-            }
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
-        }
-        update();
+    public void processTransfer() {
+        if (!requireLogin()) return;
+        resetTypedInput();
+        transferDestAcc = "";
+        setState(STATE_TRANSFER_ACC);
+        message = "Enter destination account number";
+        result = "Type the recipient account number, then press Ent / Continue.";
+        view.showInputPage("Transfer", message, result, "Destination account");
+        view.update(message, "", result);
     }
 
-    public void processOtherWithdraw() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            numberPadInput = "";
-            message = "Enter Custom Withdrawal Amount";
-            result  = "========================\n"    +
-                    "  Enter the amount you\n"     +
-                    "  wish to withdraw\n"         +
-                    "  then press \"W/D\"\n"       +
-                    "========================";
-            successSound();
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
+    private void confirmTransferDestination() {
+        if (numberPadInput.isEmpty()) {
+            showInputError("Please enter the destination account number.");
+            return;
         }
-        update();
+        transferDestAcc = numberPadInput;
+        numberPadInput = "";
+        setState(STATE_TRANSFER_AMT);
+        message = "Enter transfer amount";
+        result = "Sending to account " + transferDestAcc + ". Press Ent / Continue when ready.";
+        view.showInputPage("Transfer", message, result, "Amount (£)");
+        view.update(message, "", result);
     }
 
-    // -----------------------------------------------------------------------
-    // Manual Withdraw - UPDATED with String response codes
-    // -----------------------------------------------------------------------
-    public void processWithdraw() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            int amount = parseValidAmount(numberPadInput);
-            numberPadInput = "";
-            if (amount > 0) {
-                String status = bank.withdraw(amount);
-                if (status.equals("SUCCESS")) {
-                    message = "Withdrawal Successful";
-                    successSound();
-                    String lowWarn = bank.isLowBalance() ? "\n  !! LOW BALANCE !!" : "";
-                    result  = "========================\n"                       +
-                            "  Withdrawn:\n"                                  +
-                            "  \u00A3" + amount + "\n"                        +
-                            "  New balance:\n"                                +
-                            "  \u00A3" + bank.getBalance() + "\n"            +
-                            "========================\n"                       +
-                            "  Dep / W/D / Bal / Fin" + lowWarn;
-                } else {
-                    handleWithdrawalFailure(status);
-                }
-            } else {
-                message = "Invalid Amount";
-                errorSound();
-                result  = "========================\n"    +
-                        "  Enter a valid amount\n"     +
-                        "  then press W/D\n"           +
-                        "========================";
-            }
+    private void confirmTransferAmount() {
+        int amount = parseAmount(numberPadInput);
+        if (amount <= 0) {
+            showInputError("Enter a valid transfer amount greater than £0.");
+            return;
+        }
+        numberPadInput = "";
+        if (bank.transfer(transferDestAcc, amount)) {
+            SoundPlayer.playSuccess();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Transfer Successful",
+                    "The money has been sent.",
+                    "Sent: £" + amount + "\nTo account: " + transferDestAcc + "\nNew balance: £" + bank.getBalance()
+            );
         } else {
-            errorSound();
-            reset("You Are Not Logged In");
+            SoundPlayer.playError();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "Transfer Failed",
+                    "We could not complete the transfer.",
+                    "Check the recipient account and your available balance, then try again."
+            );
         }
-        update();
-    }
-
-    /**
-     * Helper to show the correct failure message based on Bank response
-     */
-    private void handleWithdrawalFailure(String status) {
-        message = "Withdrawal Failed";
-        errorSound();
-        String reason;
-
-        switch (status) {
-            case "DAILY_LIMIT_REACHED":
-                reason = "Student Daily Limit Reached\n  (£500 per session)";
-                break;
-            case "INSUFFICIENT_FUNDS":
-                reason = "Insufficient funds available.";
-                break;
-            case "INVALID_AMOUNT":
-                reason = "Amount must be greater than £0.";
-                break;
-            default:
-                reason = "Database or Account error.";
-                break;
-        }
-
-        result = "========================\n"               +
-                "  TRANSACTION FAILED\n"                  +
-                "  Reason: " + status + "\n"              +
-                "  " + reason + "\n"                      +
-                "  Balance: £" + bank.getBalance() + "\n" +
-                "========================\n"               +
-                "  Please try again.";
-    }
-
-    public void processDeposit() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            int amount = parseValidAmount(numberPadInput);
-            numberPadInput = "";
-            if (amount > 0) {
-                if (bank.deposit(amount)) {
-                    message = "Deposit Successful";
-                    successSound();
-                    result  = "========================\n"                       +
-                            "  Deposited:\n"                                  +
-                            "  \u00A3" + amount + "\n"                        +
-                            "  New balance:\n"                                +
-                            "  \u00A3" + bank.getBalance() + "\n"            +
-                            "========================\n"                       +
-                            "  Dep / W/D / Bal / Fin";
-                } else {
-                    message = "Deposit Failed";
-                    errorSound();
-                    result  = "========================\n"   +
-                            "  Deposit could not be made\n" +
-                            "  (Max balance reached?)\n"    +
-                            "========================";
-                }
-            } else {
-                message = "Invalid Amount";
-                errorSound();
-                result  = "========================\n"   +
-                        "  Enter a valid amount\n"    +
-                        "  then press Dep\n"          +
-                        "========================";
-            }
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
-        }
-        update();
     }
 
     public void processChangePassword() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            numberPadInput = "";
-            setState(STATE_CHANGE_PW_OLD);
-            message = "Change Password";
-            result  = "========================\n" +
-                    "  Enter your OLD\n"         +
-                    "  password using keypad\n"  +
-                    "  then press \"Ent\"\n"     +
-                    "========================\n" +
-                    "  Press CLR to clear";
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
-        }
-        update();
+        if (!requireLogin()) return;
+        resetTypedInput();
+        setState(STATE_CHANGE_PW_OLD);
+        message = "Enter your current PIN / password";
+        result = "Use the keypad, then press Ent / Continue.";
+        view.showInputPage("Change PIN", message, result, "Current PIN");
+        view.update(message, "", result);
     }
 
-    public void processNewAccount() {
-        if (state.equals(STATE_ACCOUNT_NO)) {
+    private void confirmOldPin() {
+        if (!numberPadInput.equals(bank.getLoggedInPassword())) {
+            SoundPlayer.playError();
             numberPadInput = "";
+            showInputError("Incorrect current PIN / password. Please try again.");
+            return;
+        }
+        SoundPlayer.playSuccess();
+        numberPadInput = "";
+        setState(STATE_CHANGE_PW_NEW);
+        message = "Enter a new PIN";
+        result = "Use at least 4 digits, then press Ent / Continue.";
+        view.showInputPage("Change PIN", message, result, "New PIN");
+        view.update(message, "", result);
+    }
+
+    private void confirmNewPin() {
+        String newPin = numberPadInput;
+        if (newPin.length() < 4) {
+            showInputError("Your new PIN must be at least 4 digits.");
+            return;
+        }
+        numberPadInput = "";
+        if (bank.changePassword(newPin)) {
+            SoundPlayer.playSuccess();
+            setState(STATE_LOGGED_IN);
+            view.showResultPage(
+                    "PIN Changed",
+                    "Your PIN has been updated successfully.",
+                    "Use your new PIN the next time you log in."
+            );
+        } else {
+            SoundPlayer.playError();
+            showInputError("Could not update PIN. Please try a different PIN.");
+        }
+    }
+
+    // =====================================================================
+    // CREATE ACCOUNT
+    // =====================================================================
+    public void processNewAccount() {
+        resetTypedInput();
+        newAccNumber = "";
+        newAccPasswd = "";
+        setState(STATE_NEW_ACC_NO);
+        message = "Choose a new account number";
+        result = "Enter at least 4 digits. You will use this number to log in.";
+        view.showCreateAccountStep(1, message, "Account number", result, "New account number");
+        view.update(message, "", result);
+    }
+
+    private void confirmNewAccountNumber() {
+        if (numberPadInput.length() < 4) {
+            showInputError("Account number must be at least 4 digits.");
+            return;
+        }
+        newAccNumber = numberPadInput;
+        numberPadInput = "";
+        setState(STATE_NEW_ACC_PW);
+        message = "Create a secure PIN";
+        result = "Enter at least 4 digits. Keep it private and easy for you to remember.";
+        view.showCreateAccountStep(2, message, "Secure PIN", result, "New PIN");
+        view.update(message, "", result);
+    }
+
+    private void confirmNewAccountPin() {
+        if (numberPadInput.length() < 4) {
+            showInputError("PIN must be at least 4 digits.");
+            return;
+        }
+        newAccPasswd = numberPadInput;
+        numberPadInput = "";
+        setState(STATE_NEW_ACC_TYPE);
+        message = "Choose account type";
+        result = "Press 1 Student, 2 Prime, 3 Saving, or 4 Standard. Then press Ent / Continue.";
+        view.showCreateAccountStep(3, message, "Account type", result, "1 / 2 / 3 / 4");
+        view.update(message, "", result);
+    }
+
+    private void confirmNewAccountType() {
+        String typeChoice = numberPadInput;
+        if (typeChoice.isEmpty()) {
+            showInputError("Choose an account type: 1, 2, 3, or 4.");
+            return;
+        }
+        String accType;
+        switch (typeChoice) {
+            case "1" -> accType = "student";
+            case "2" -> accType = "prime";
+            case "3" -> accType = "saving";
+            case "4" -> accType = "standard";
+            default -> {
+                showInputError("Invalid choice. Use 1, 2, 3, or 4.");
+                return;
+            }
+        }
+        numberPadInput = "";
+        if (bank.addBankAccount(newAccNumber, newAccPasswd, 0, accType)) {
+            SoundPlayer.playSuccess();
+            setState(STATE_WELCOME);
+            view.showResultPage(
+                    "Account Created",
+                    "Your new " + accType.toUpperCase() + " account is ready.",
+                    "Account number: " + newAccNumber + "\nYou can now go back and log in."
+            );
             newAccNumber = "";
             newAccPasswd = "";
-            setState(STATE_NEW_ACC_NO);
-            message = "Create New Account";
-            result  = "========================\n"  +
-                    "  Enter a new account\n"     +
-                    "  number (min 4 digits)\n"   +
-                    "  then press \"Ent\"\n"      +
-                    "========================\n"  +
-                    "  Press CLR to clear";
         } else {
-            errorSound();
-            reset("Please Log Out First");
+            SoundPlayer.playError();
+            setState(STATE_WELCOME);
+            view.showResultPage(
+                    "Account Not Created",
+                    "This account number may already exist.",
+                    "Please go back and try a different account number."
+            );
+            newAccNumber = "";
+            newAccPasswd = "";
         }
-        update();
     }
 
+    // =====================================================================
+    // LOGOUT / NAVIGATION / MUTE
+    // =====================================================================
     public void processFinish() {
-        if (state.equals(STATE_LOGGED_IN)) {
-            bank.logout();
-            successSound();
-            reset("Thank you for using the Bank ATM");
-        } else {
-            errorSound();
-            reset("You Are Not Logged In");
+        if (!requireLogin()) return;
+        bank.logout();
+        SoundPlayer.playSuccess();
+        setState(STATE_WELCOME);
+        resetTypedInput();
+        view.resetToWelcome(() -> startManualLoginFlow());
+    }
+
+    public void processGoBack() {
+        SoundPlayer.playButtonPress();
+        resetTypedInput();
+        transferDestAcc = "";
+        newAccNumber = "";
+        newAccPasswd = "";
+        // If on the numpad entered from "Other Amount", go back to quick options
+        if (state.equals(STATE_WITHDRAW_AMT)) {
+            processWithdraw();
+            return;
         }
-        update();
+        if (bank.loggedIn()) {
+            setState(STATE_LOGGED_IN);
+            view.showATMPanel();
+            view.update("Welcome", "", "Please select an option");
+        } else {
+            setState(STATE_WELCOME);
+            view.resetToWelcome(() -> startManualLoginFlow());
+        }
     }
 
     public void processMuteToggle() {
         boolean muted = SoundPlayer.toggleMute();
-        message = muted ? "Sounds Muted" : "Sounds Enabled";
         if (!muted) SoundPlayer.playSuccess();
-        update();
+        view.setSoundMuted(SoundPlayer.isMuted());
     }
 
     public void processUnknownKey(String action) {
-        errorSound();
-        reset("Invalid Command");
-        update();
+        SoundPlayer.playError();
+        message = "Unknown command";
+        result = "This action is not available here.";
+        view.update(message, displayInput(), result);
     }
 
-    private int parseValidAmount(String number) {
-        if (number.isEmpty()) return 0;
+    // Legacy methods kept so old buttons / future calls do not break.
+    public void processQuickWithdraw(int amount) {
+        if (!requireLogin()) return;
+        numberPadInput = String.valueOf(amount);
+        setState(STATE_WITHDRAW_AMT);
+        confirmWithdraw();
+    }
+
+    public void processWithdrawOther() {
+        if (!requireLogin()) return;
+        startTransaction(
+                STATE_WITHDRAW_AMT,
+                "Withdraw",
+                "Enter the amount you want to withdraw",
+                "Use the keypad below, then press Ent / Continue.",
+                "Amount (\u00a3)"
+        );
+    }
+
+    public void processWithdrawPrompt() {
+        processWithdraw();
+    }
+
+    public void processDepositPrompt() {
+        processDeposit();
+    }
+
+    // =====================================================================
+    // HELPERS
+    // =====================================================================
+    private void startTransaction(String nextState, String title, String instruction, String helper, String displayPrompt) {
+        resetTypedInput();
+        setState(nextState);
+        message = instruction;
+        result = helper;
+        view.showInputPage(title, instruction, helper, displayPrompt);
+        view.update(instruction, "", helper);
+    }
+
+    private void showInputError(String text) {
+        SoundPlayer.playError();
+        message = text;
+        view.update(text, displayInput(), result);
+    }
+
+    private void cancelFlowToLoggedIn() {
+        resetTypedInput();
+        setState(STATE_LOGGED_IN);
+    }
+
+    private void resetTypedInput() {
+        numberPadInput = "";
+    }
+
+    private void setState(String s) {
+        if (!state.equals(s)) {
+            System.out.println("UIModel state: " + state + " → " + s);
+            state = s;
+        }
+    }
+
+    private boolean requireLogin() {
+        if (!bank.loggedIn()) {
+            SoundPlayer.playError();
+            setState(STATE_WELCOME);
+            view.showResultPage(
+                    "Please Log In First",
+                    "This option is only available after login.",
+                    "Go back to the welcome screen and log in with your NFC card or account number."
+            );
+            return false;
+        }
+        return true;
+    }
+
+    private int parseAmount(String s) {
+        if (s == null || s.isEmpty()) return 0;
         try {
-            return Integer.parseInt(number);
+            return Integer.parseInt(s);
         } catch (NumberFormatException e) {
             return 0;
         }
     }
 
-    private void update() {
-        view.update(message, numberPadInput, result);
-        view.setSoundMuted(SoundPlayer.isMuted());
-        view.setQuickButtonsVisible(state.equals(STATE_LOGGED_IN));
+    private String displayInput() {
+        if (state.equals(STATE_PASSWORD) || state.equals(STATE_CHANGE_PW_OLD) ||
+                state.equals(STATE_CHANGE_PW_NEW) || state.equals(STATE_NEW_ACC_PW)) {
+            return "•".repeat(numberPadInput.length());
+        }
+        return numberPadInput;
     }
 }

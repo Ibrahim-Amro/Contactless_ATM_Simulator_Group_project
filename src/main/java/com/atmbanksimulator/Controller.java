@@ -1,5 +1,7 @@
 package com.atmbanksimulator;
 
+// ===== Controller (Nerves) =====
+// Receives button presses from View and delegates to UIModel.
 public class Controller {
 
     UIModel UIModel;
@@ -18,33 +20,41 @@ public class Controller {
             case "Ent":
                 UIModel.processEnter();
                 break;
-            case "W/D":
+            // ── Full-name action buttons ───────────────────────────────────
+            case "Withdraw":
                 UIModel.processWithdraw();
                 break;
-            case "Dep":
+            case "Deposit":
                 UIModel.processDeposit();
                 break;
-            case "Bal":
+            case "Balance":
                 UIModel.processBalance();
                 break;
-            case "Fin":
+            case "Logout":
                 UIModel.processFinish();
                 break;
-            case "ChP":
+            case "Change PIN":
                 UIModel.processChangePassword();
                 break;
-            case "New":
+            case "New Account":
                 UIModel.processNewAccount();
                 break;
-            case "Tra":
+            case "Transfer":
                 UIModel.processTransfer();
+                break;
+            case "Statement":
+                UIModel.processMiniStatement();
                 break;
             case "Mut":
                 UIModel.processMuteToggle();
                 break;
-            case "Smt":
-                UIModel.processMiniStatement();
+            case "Go Back":
+                UIModel.processGoBack();
                 break;
+            case "FAQ":
+                // View opens FAQ window; sound already played above.
+                break;
+            // ── Quick withdraw options (shown after Withdraw pressed) ──────
             case "W10":
                 UIModel.processQuickWithdraw(10);
                 break;
@@ -57,15 +67,11 @@ public class Controller {
             case "W100":
                 UIModel.processQuickWithdraw(100);
                 break;
-            // --- ADD THESE TWO CASES ---
-            case "W500":
-                UIModel.processQuickWithdraw(500);
+            case "W200":
+                UIModel.processQuickWithdraw(200);
                 break;
-            case "Other":
-                UIModel.processOtherWithdraw();
-                break;
-            // ---------------------------
-            case "FAQ":
+            case "WOther":
+                UIModel.processWithdrawOther();
                 break;
             default:
                 UIModel.processUnknownKey(action);

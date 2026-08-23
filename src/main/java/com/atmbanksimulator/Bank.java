@@ -22,14 +22,10 @@ public class Bank {
     // -----------------------------------------------------------------------
     public BankAccount makeBankAccount(String accNumber, String accPasswd, int balance, String type) {
         switch (type) {
-            case "student":
-                return new StudentAccount(accNumber, accPasswd, balance);
-            case "prime":
-                return new PrimeAccount(accNumber, accPasswd, balance);
-            case "saving":
-                return new SavingAccount(accNumber, accPasswd, balance);
-            default:
-                return new BankAccount(accNumber, accPasswd, balance);
+            case "student": return new StudentAccount(accNumber, accPasswd, balance);
+            case "prime":   return new PrimeAccount(accNumber, accPasswd, balance);
+            case "saving":  return new SavingAccount(accNumber, accPasswd, balance);
+            default:        return new BankAccount(accNumber, accPasswd, balance);
         }
     }
 
@@ -41,18 +37,22 @@ public class Bank {
     // addBankAccount – inserts a new account into the database
     // -----------------------------------------------------------------------
     public boolean addBankAccount(BankAccount a) {
-        String sql = "INSERT IGNORE INTO bank_accounts "
-                + "(acc_number, acc_password, balance, account_type) VALUES (?, ?, ?, ?)";
+        // nfc_uid is NOT NULL and has a unique index, so we can't use NULL or ''.
+        // We store a unique placeholder "MANUAL_<accNumber>" for accounts created
+        // without an NFC card. This satisfies both constraints and can be
+        // overwritten later when a card is linked to the account.
+        String placeholder = "MANUAL_" + a.getAccNumber();
+        String sql = "INSERT INTO bank_accounts "
+                + "(acc_number, acc_password, balance, account_type, nfc_uid) VALUES (?, ?, ?, ?, ?)";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-
             ps.setString(1, a.getAccNumber());
             ps.setString(2, a.getaccPasswd());
             ps.setInt(3, a.getBalance());
             ps.setString(4, a.getAccountType());
-            ps.executeUpdate();
-            return true;
-
+            ps.setString(5, placeholder);
+            int rows = ps.executeUpdate();
+            return rows > 0;
         } catch (SQLException e) {
             System.out.println("Bank.addBankAccount failed: " + e.getMessage());
             return false;
@@ -63,8 +63,52 @@ public class Bank {
         return addBankAccount(makeBankAccount(accNumber, accPasswd, balance, type));
     }
 
+    public boolean addBankAccount(String accNumber, String accPasswd, int balance) {
+        return addBankAccount(accNumber, accPasswd, balance, "standard");
+    }
+
     // -----------------------------------------------------------------------
-    // login – includes account locking logic (3 attempts).
+    // loginByUID – authenticates by NFC card UID instead of
+    // account number + password. Called by NFCServer when a card is tapped.
+    // -----------------------------------------------------------------------
+    public boolean loginByUID(String uid) {
+        logout();
+
+        String sql = "SELECT acc_number, acc_password, balance, account_type "
+                + "FROM bank_accounts WHERE nfc_uid = ?";
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, uid.trim().toUpperCase());
+
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    loggedInAccount = makeBankAccount(
+                            rs.getString("acc_number"),
+                            rs.getString("acc_password"),
+                            rs.getInt("balance"),
+                            rs.getString("account_type")
+                    );
+                    System.out.println("[Bank] NFC login success — account: "
+                            + loggedInAccount.getAccNumber()
+                            + " (" + loggedInAccount.getAccountType() + ")");
+                    return true;
+                } else {
+                    System.out.println("[Bank] NFC login failed — UID not found: " + uid);
+                }
+            }
+
+        } catch (SQLException e) {
+            System.out.println("Bank.loginByUID failed: " + e.getMessage());
+        }
+
+        loggedInAccount = null;
+        return false;
+    }
+
+    // -----------------------------------------------------------------------
+    // login – original method (account number + password)
     // -----------------------------------------------------------------------
     public boolean login(String accountNumber, String password) {
         logout();
@@ -86,21 +130,23 @@ public class Bank {
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     loginFailures.put(accountNumber, 0);
-                    String accNum = rs.getString("acc_number");
-                    String accPwd = rs.getString("acc_password");
-                    int bal = rs.getInt("balance");
-                    String type = rs.getString("account_type");
-
-                    loggedInAccount = makeBankAccount(accNum, accPwd, bal, type);
+                    loggedInAccount = makeBankAccount(
+                            rs.getString("acc_number"),
+                            rs.getString("acc_password"),
+                            rs.getInt("balance"),
+                            rs.getString("account_type")
+                    );
                     return true;
                 } else {
                     int currentFailures = loginFailures.getOrDefault(accountNumber, 0);
                     loginFailures.put(accountNumber, currentFailures + 1);
                 }
             }
+
         } catch (SQLException e) {
             System.out.println("Bank.login failed: " + e.getMessage());
         }
+
         loggedInAccount = null;
         return false;
     }
@@ -109,19 +155,19 @@ public class Bank {
         return loginFailures.getOrDefault(accNum, 0) >= 3;
     }
 
-    public void logout() {
-        loggedInAccount = null;
-    }
+    // -----------------------------------------------------------------------
+    // logout / loggedIn helpers
+    // -----------------------------------------------------------------------
+    public void logout() { loggedInAccount = null; }
+    public boolean loggedIn() { return loggedInAccount != null; }
 
-    public boolean loggedIn() {
-        return loggedInAccount != null;
-    }
-
+    // -----------------------------------------------------------------------
+    // fetchLiveBalance
+    // -----------------------------------------------------------------------
     private int fetchLiveBalance() {
         String sql = "SELECT balance FROM bank_accounts WHERE acc_number = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-
             ps.setString(1, loggedInAccount.getAccNumber());
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) return rs.getInt("balance");
@@ -132,14 +178,15 @@ public class Bank {
         return -1;
     }
 
+    // -----------------------------------------------------------------------
+    // deposit
+    // -----------------------------------------------------------------------
     public boolean deposit(int amount) {
         if (!loggedIn()) return false;
         int liveBalance = fetchLiveBalance();
         if (liveBalance == -1) return false;
         loggedInAccount.balance = liveBalance;
-
         if (!loggedInAccount.deposit(amount)) return false;
-
         int newBalance = loggedInAccount.getBalance();
         String sql = "UPDATE bank_accounts SET balance = ? WHERE acc_number = ?";
         try (Connection conn = DBConnection.getConnection();
@@ -150,83 +197,66 @@ public class Bank {
             TransactionLogger.log(loggedInAccount.getAccNumber(), "DEPOSIT", amount, newBalance);
             return true;
         } catch (SQLException e) {
+            System.out.println("Bank.deposit DB update failed: " + e.getMessage());
             loggedInAccount.balance = liveBalance;
             return false;
         }
     }
 
     // -----------------------------------------------------------------------
-    // withdraw – FIXED: Returns String to explain why it failed.
+    // withdraw
     // -----------------------------------------------------------------------
-    public String withdraw(int amount) {
-        if (!loggedIn()) return "NOT_LOGGED_IN";
-        if (amount <= 0) return "INVALID_AMOUNT";
-
-        // Sync live balance
+    public boolean withdraw(int amount) {
+        if (!loggedIn()) return false;
+        if (amount <= 0) return false;
         int liveBalance = fetchLiveBalance();
-        if (liveBalance == -1) return "DB_ERROR";
+        if (liveBalance == -1) return false;
         loggedInAccount.balance = liveBalance;
-
-        // Check Student Account Limit specifically to give better feedback
-        if (loggedInAccount instanceof StudentAccount) {
-            StudentAccount sa = (StudentAccount) loggedInAccount;
-            if (amount > sa.getRemainingDailyLimit()) {
-                return "DAILY_LIMIT_REACHED";
-            }
-        }
-
-        // Delegate to subclass logic (Insufficient funds check happens here)
-        if (!loggedInAccount.withdraw(amount)) {
-            return "INSUFFICIENT_FUNDS";
-        }
-
+        if (!loggedInAccount.withdraw(amount)) return false;
         int newBalance = loggedInAccount.getBalance();
         String sql = "UPDATE bank_accounts SET balance = ? WHERE acc_number = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-
             ps.setInt(1, newBalance);
             ps.setString(2, loggedInAccount.getAccNumber());
             ps.executeUpdate();
             TransactionLogger.log(loggedInAccount.getAccNumber(), "WITHDRAW", amount, newBalance);
-            return "SUCCESS";
-
+            return true;
         } catch (SQLException e) {
             System.out.println("Bank.withdraw DB update failed: " + e.getMessage());
-            loggedInAccount.balance = liveBalance; // rollback in-memory
-            return "DB_UPDATE_FAILED";
+            loggedInAccount.balance = liveBalance;
+            return false;
         }
     }
 
     // -----------------------------------------------------------------------
-    // transfer – moves money from current account to another
+    // transfer
     // -----------------------------------------------------------------------
     public boolean transfer(String toAccNum, int amount) {
         if (!loggedIn() || amount <= 0) return false;
         if (toAccNum.equals(loggedInAccount.getAccNumber())) return false;
-
-        // 1. Attempt to withdraw from the sender (Checking SUCCESS string)
-        if (!withdraw(amount).equals("SUCCESS")) return false;
-
-        // 2. Attempt to update the recipient's balance
+        if (!withdraw(amount)) return false;
         String sql = "UPDATE bank_accounts SET balance = balance + ? WHERE acc_number = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, amount);
             ps.setString(2, toAccNum);
             int rowsAffected = ps.executeUpdate();
-
             if (rowsAffected == 0) {
-                deposit(amount); // Rollback
+                deposit(amount);
                 return false;
             }
             return true;
         } catch (SQLException e) {
-            deposit(amount); // Rollback
+            System.out.println("Bank.transfer failed: " + e.getMessage());
+            deposit(amount);
             return false;
         }
     }
 
+    // -----------------------------------------------------------------------
+    // getBalance
+    // -----------------------------------------------------------------------
     public int getBalance() {
         if (!loggedIn()) return -1;
         String sql = "SELECT balance FROM bank_accounts WHERE acc_number = ?";
@@ -247,11 +277,12 @@ public class Bank {
         return loggedInAccount.getAccountType();
     }
 
+    // -----------------------------------------------------------------------
+    // changePassword
+    // -----------------------------------------------------------------------
     public boolean changePassword(String newPass) {
         if (!loggedIn()) return false;
-        if (newPass.length() < 6) return false;
-        if (!newPass.matches(".*[A-Za-z].*") || !newPass.matches(".*[0-9].*")) return false;
-
+        if (newPass == null || !newPass.matches("\\d{4,}")) return false;
         String sql = "UPDATE bank_accounts SET acc_password = ? WHERE acc_number = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -264,6 +295,7 @@ public class Bank {
             }
             return false;
         } catch (SQLException e) {
+            System.out.println("Bank.changePassword failed: " + e.getMessage());
             return false;
         }
     }
@@ -273,11 +305,17 @@ public class Bank {
         return loggedInAccount.getaccPasswd();
     }
 
+    // -----------------------------------------------------------------------
+    // getMiniStatement
+    // -----------------------------------------------------------------------
     public List<String> getMiniStatement() {
         if (!loggedIn()) return new java.util.ArrayList<>();
         return TransactionLogger.getRecent(loggedInAccount.getAccNumber(), 5);
     }
 
+    // -----------------------------------------------------------------------
+    // isLowBalance
+    // -----------------------------------------------------------------------
     public boolean isLowBalance() {
         return loggedIn() && getBalance() < 50;
     }

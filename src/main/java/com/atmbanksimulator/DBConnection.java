@@ -32,7 +32,7 @@ public class DBConnection {
     private static final boolean DEBUG = true;
 
     // Toggle this ON/OFF to show or hide the database inspector window.
-    public static boolean DB_INSPECTOR_ENABLED = true;
+    public static boolean DB_INSPECTOR_ENABLED = false;
 
     private static Stage inspectorStage;
 
@@ -151,9 +151,19 @@ public class DBConnection {
             stage.setWidth(900);
             stage.setHeight(620);
 
-            if (owner != null) {
-                stage.setX(owner.getX() + owner.getWidth() + 10);
+            // Stay visible above the fullscreen main ATM window
+            stage.setAlwaysOnTop(true);
+
+            javafx.geometry.Rectangle2D screenBounds =
+                    javafx.stage.Screen.getPrimary().getVisualBounds();
+            if (owner != null && !owner.isFullScreen()) {
+                double x = owner.getX() + owner.getWidth() + 10;
+                x = Math.min(x, screenBounds.getMaxX() - 910);
+                stage.setX(x);
                 stage.setY(owner.getY());
+            } else {
+                stage.setX(screenBounds.getMaxX() - 910);
+                stage.setY(screenBounds.getMinY() + 10);
             }
 
             connectionLabel = new Label("Database: " + URL);
